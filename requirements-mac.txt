@@ -1,0 +1,11 @@
+# Install with a native arm64 Python 3.12 on macOS.
+mlx-whisper>=0.4.2,<0.5
+mlx>=0.22,<1
+mlx-lm>=0.28,<1
+numpy>=1.26,<3
+sounddevice>=0.5,<0.6
+rumps>=0.4,<0.5
+pyobjc-framework-Cocoa>=10.3,<13
+pyobjc-framework-Quartz>=10.3,<13
+pyinstaller>=6.11,<7
+pyinstaller-hooks-contrib>=2025.0

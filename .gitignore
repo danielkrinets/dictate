@@ -1,0 +1,12 @@
+# build outputs and local environments
+dist/
+dist-*/
+.venv-mac/
+.build-mac.*/
+__pycache__/
+*.pyc
+*.lock
+.DS_Store
+
+# Xcode/IDE leftovers
+*.iconset/
