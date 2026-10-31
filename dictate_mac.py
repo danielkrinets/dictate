@@ -1187,9 +1187,9 @@ def resource_path(relative):
 def create_menu_app(controller):
     import rumps
 
-    # The menu bar shows the exact logo, in full colour (not a template image).
+    # Menu bar: a monochrome template of the logo's strips, tinted by macOS for light or dark bars.
     app = rumps.App("Dictate", title=None, icon=resource_path("logo/menubar.png"),
-                    template=False, quit_button=None)
+                    template=True, quit_button=None)
     language = rumps.MenuItem("Language")
     items = {}
 
