@@ -1178,10 +1178,18 @@ class DictationController:
                 log(f"[REC] закрытие: {type(exc).__name__}")
 
 
+def resource_path(relative):
+    """A bundled file: inside the frozen app it lives in the PyInstaller data folder."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, relative)
+
+
 def create_menu_app(controller):
     import rumps
 
-    app = rumps.App("Dictate", title="Dictate", quit_button=None)
+    # The menu bar shows the exact logo, in full colour (not a template image).
+    app = rumps.App("Dictate", title=None, icon=resource_path("logo/menubar.png"),
+                    template=False, quit_button=None)
     language = rumps.MenuItem("Language")
     items = {}
 
