@@ -520,6 +520,15 @@ def warm_up_model(choice="off", on_done=None):
         log("[готово] модели загружены, можно диктовать")
 
 
+# Whisper invents these phrases for silence and background noise; it reports them with
+# no_speech_prob 0.0, so the check has to be on the text itself.
+HALLUCINATIONS = {"thank you", "thank you.", "thanks for watching", "thanks for watching.",
+                  "продолжение следует", "продолжение следует...", "спасибо за просмотр", "спасибо за просмотр!",
+                  "субтитры сделал dimatorzok", "редактор субтитров", "you"}
+# RMS of a whole phrase below this is silence or room noise (speech is typically 0.02 and up).
+SILENCE_RMS = 0.006
+
+
 def process_audio(audio, choice="off", modifiers_released=None, cancelled=None):
     """A Linux-testable recording -> recognition -> translation -> delivery pipeline."""
     if len(audio) < int(MIN_RECORD_SECONDS * SAMPLE_RATE):
@@ -527,11 +536,17 @@ def process_audio(audio, choice="off", modifiers_released=None, cancelled=None):
         return False
     if cancelled and cancelled():
         return False
+    import numpy as np
+
+    level = float(np.sqrt(np.mean(np.square(audio.astype(np.float64)))))
+    if level < SILENCE_RMS:
+        log(f"[REC] тишина (уровень {level:.4f}) — не распознаю")
+        return False
     started = time.time()
     text = transcribe_audio(audio)
     recognised = time.time() - started
-    if not text:
-        log("[REC] пусто")
+    if not text or text.strip().lower().rstrip() in HALLUCINATIONS:
+        log(f"[REC] пусто (распознано {len(text or '')} симв., уровень {level:.4f})")
         return False
     if cancelled and cancelled():
         return False
