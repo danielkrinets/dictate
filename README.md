@@ -1,137 +1,102 @@
-# Dictate для Mac
+# Dictate for Mac
 
-Локальная диктовка для Apple Silicon. Удерживаешь клавишу, говоришь, отпускаешь, и текст появляется в активном окне. Распознавание работает на Mac без интернета. Перевод тоже локальный: без токенов, подписок и ключей.
+**English** · [Русский](README.ru.md)
+
+Local dictation for Apple Silicon. Hold a key, speak, release — the text appears in the active window. Recognition runs on your Mac with no internet. Translation is local too: no tokens, subscriptions or keys.
 
 <p align="center">
   <img src="docs/screenshots/logo-icon-1024.png" width="200" alt="Dictate logo">
 </p>
 
-## Возможности
+## Features
 
-- **Удержание клавиши.** Удерживаешь правый Option (по умолчанию), говоришь и отпускаешь. Клавишу можно поменять в меню.
-- **Капсула внизу экрана.** Красные столбики следуют за громкостью голоса, белая волна показывает обработку, три точки означают готовность.
-- **Перевод на лету.** Язык текста: без перевода, английский, русский или иврит.
-- **Выбор моделей.** Распознавание: Whisper Turbo, Small или Large v3. Перевод: Qwen3 4B (рекомендуется), Qwen2.5 3B или 7B.
-- **Меню по правому клику** на капсуле: микрофон, язык, модели, клавиша, перезапуск.
-- **Отмена при наборе.** Если во время удержания нажать другую клавишу (например, набрать символ через Option), запись отменяется и ничего не вставляется.
+- **History.** The last 100 dictated texts are kept on this Mac only (`~/.config/dictate/history.json`, readable by you alone). The last ten are in the menu — click one to copy it; *Clear history* wipes them.
+- **Pin to an app.** In the menu choose *Pin to app*: dictation is typed into that app even when it is minimised or in the background. Native apps get the keystrokes in the background; browsers and Electron apps are brought forward for a moment and your previous app comes back.
+- **Typed, not pasted.** The text is typed into the active app as keyboard events, so your clipboard is left alone (it is only the fallback).
+- **Structured text.** Tasks, steps and list items ("task 1 … task 2 …") go on separate lines; line breaks are typed as Shift+Return so chats do not send the message. Uses the chosen translation model (Claude or local Qwen); can be turned off in the menu.
+- **Hold to dictate.** Hold Right Option (default), speak, release. The key can be changed in the menu.
+- **Capsule at the bottom of the screen.** Red bars follow your voice, a white wave means processing, three dots mean ready.
+- **Translate as you speak.** Text language: no translation, English, Russian or Hebrew.
+- **Translate a selection.** Select text in any app and choose Translate selection → a language in the menu; the text is replaced by its translation.
+- **Duck background sound.** While the key is held, system sound (a video, music) drops to a fifth of its volume and comes back afterwards. Can be turned off in the menu.
+- **Model choice.** Recognition: Whisper Turbo, Small or Large v3. Translation: Qwen3 4B (recommended), Qwen2.5 3B or 7B.
+- **Translate with your Claude or ChatGPT account.** For Macs that cannot run a local model: choose *Claude Haiku, Sonnet or Opus* or *ChatGPT (your account)* under translation models. Dictate calls the official `claude` / `codex` command-line tool, which is signed in with your own account (run `claude` or `codex login` once). No API key is needed and Dictate stores no credentials. A phrase takes about 2–3 seconds.
+- **Right-click menu** on the capsule: microphone, language, models, hotkey, restart.
+- **Auto restart.** Every 30 minutes the app quietly restarts so a long session never slows down. While you are recording, and for 20 seconds after, the restart is postponed.
+- **Interface language** follows the system language (English or Russian).
+- **Cancel on typing.** Pressing another key during the hold (for example typing a symbol with Option) cancels the recording and pastes nothing.
 
-## Требования
+## Requirements
 
-- Mac с Apple Silicon (M1–M4). Intel не поддерживается.
-- macOS, на которой проверена сборка: macOS 27.
-- Python 3.12 для arm64 (python.org или `brew install python@3.12`).
-- Около 6 ГБ свободного места: сами приложение и библиотеки ~1 ГБ, модели ~4 ГБ.
-- Интернет для первой сборки и первого скачивания моделей. Потом всё работает офлайн.
+- A Mac with Apple Silicon (M1–M4). Intel is not supported.
+- macOS the build was tested on: macOS 27.
+- Python 3.12 for arm64 to build (python.org or `brew install python@3.12`).
+- About 6 GB of free space: the app and libraries ~1 GB, models ~4 GB.
+- Internet for the first build and the first model download. After that everything works offline.
 
-## Установка
+## Install
 
-**Самый простой путь.** Открой папку с проектом в Finder и дважды нажми `Install.command`. Установщик:
-
-1. проверит Mac и Python 3.12;
-2. соберёт `Dictate.app`;
-3. положит его в `/Applications` (старую версию перенесёт в Корзину, ничего не удалит);
-4. спросит, запускать ли приложение при входе в систему;
-5. откроет нужный раздел System Settings для разрешений.
-
-Если Finder не запускает `.command` (сообщение о неизвестном разработчике), открой Terminal в этой папке и выполни:
-
-```bash
-bash Install.command
-```
-
-**Ручная сборка без установщика:**
+**Disk image (easiest).** Build the app, pack it, open the image and drag Dictate to Applications:
 
 ```bash
 bash build-mac.sh
+bash make-dmg.sh
+open Dictate.dmg
 ```
 
-Готовое приложение появится в `dist/Dictate.app`. Перенеси его в `/Applications`.
+The first launch opens a setup window with the three permissions, a live status for each and a launch-at-login option.
 
-## Разрешения
+**Installer from source.** Double-click `Install.command` in Finder (or run `bash Install.command`). It checks the Mac and Python, builds `Dictate.app`, puts it into `/Applications` (an old copy goes to the Trash, nothing is deleted), offers launch at login and opens the right System Settings pane.
 
-Нужны три разрешения. Выдай их в **System Settings → Privacy & Security**:
+## Permissions
 
-| Раздел | Зачем |
+Three permissions, in **System Settings → Privacy & Security**:
+
+| Section | Why |
 |---|---|
-| Microphone | запись речи |
-| Input Monitoring | слышать удержание клавиши, где бы ты ни был |
-| Accessibility | вставлять текст (Cmd+V) в активное окно |
+| Microphone | record your speech |
+| Input Monitoring | notice the held key in any app |
+| Accessibility | paste text (Cmd+V) and copy the selection (Cmd+C) |
 
-Выдавай права для `/Applications/Dictate.app`. Если права не работают после пересборки, сбрось их и выдай заново:
+Grant them to `/Applications/Dictate.app`. If they stop working after a rebuild, reset and grant again:
 
 ```bash
 tccutil reset All local.bo.dictate
 ```
 
-## Как пользоваться
+## Models
 
-1. Поставь курсор в любое текстовое поле.
-2. Удержи правый Option, скажи фразу, отпусти.
-3. Текст вставится в поле. Капсула покажет, что происходит: запись, обработку, готовность.
-
-Правый клик по капсуле открывает меню:
-
-- **Микрофон:** системный по умолчанию или конкретное устройство. Выбор сохраняется.
-- **Язык текста:** без перевода, → English, → Русский, → עברית.
-- **Модель распознавания** и **Модель перевода:** выбор модели. Не скачанные помечены «скачать», при выборе приложение загрузит их.
-- **Горячая клавиша:** правый или левый Option, правый Command, Fn (Globe) или Control + Option.
-- **Перезапустить диктовку.**
-
-Выход из приложения: строка меню → Dictate → Quit.
-
-## Модели
-
-| Назначение | Модель | Размер | Примечание |
+| Purpose | Model | Size | Note |
 |---|---|---|---|
-| Распознавание | Whisper Turbo | 1,6 ГБ | по умолчанию, быстрая |
-| Распознавание | Whisper Small | 0,5 ГБ | лёгкая, менее точная |
-| Распознавание | Whisper Large v3 | 3,1 ГБ | самая точная, медленнее |
-| Перевод | Qwen3 4B (рекомендуется) | 2,3 ГБ | по умолчанию, быстрая, хорошо переводит на английский |
-| Перевод | Qwen2.5 3B | 1,7 ГБ | лёгкая |
-| Перевод | Qwen2.5 7B | 4,3 ГБ | точнее, особенно для иврита, требует больше памяти |
+| Recognition | Whisper Turbo | 1.6 GB | default, fast |
+| Recognition | Whisper Small | 0.5 GB | light, less accurate |
+| Recognition | Whisper Large v3 | 3.1 GB | most accurate, slower |
+| Translation | Qwen3 4B (recommended) | 2.3 GB | default, fast, good into English |
+| Translation | Qwen2.5 3B | 1.7 GB | light |
+| Translation | Qwen2.5 7B | 4.3 GB | more accurate, especially for Hebrew, needs more memory |
 
-Модели хранятся в `~/.cache/huggingface`. Удалить можно в любой момент, приложение скачает их снова при выборе.
+Models live in `~/.cache/huggingface`. You can delete them at any time; the app downloads them again when chosen.
 
-**Про иврит.** Качество перевода на иврит зависит от модели. Qwen3 4B иногда выдаёт слова из других алфавитов; приложение такие ответы отбрасывает и делает повторную попытку. Для иврита точнее Qwen2.5 7B.
+## Troubleshooting
 
-## Память и скорость
+- **The key does nothing.** Check the Input Monitoring permission, then restart the app. The log should contain `listen_access=True post_access=True tap=True`.
+- **Text is recognised but not pasted.** Check the Accessibility permission.
+- **Translation does not work.** The log shows the reason. Translation needs a language to be chosen and the translation model downloaded.
+- **Fn (Globe) opens emoji or macOS dictation.** That is system behaviour; turn it off in System Settings → Keyboard or choose another key.
+- **Log.** `~/Library/Logs/dictate-mac.log`; follow it with `tail -f ~/Library/Logs/dictate-mac.log`.
 
-- После запуска модели прогреваются, и капсула показывает волну до готовности.
-- Веса моделей закрепляются в оперативной памяти, поэтому между фразами они не выгружаются на диск. Без этого на загруженном Mac каждая фраза ждала бы возврата весов.
-- Основной процесс занимает около 4,5 ГБ с моделями по умолчанию. В режиме «Без перевода» модель перевода выгружается.
-- Служебных процессов два: основной и `resource_tracker` библиотеки. Их число не растёт.
+## Platforms
 
-## Устранение неполадок
-
-- **Не реагирует клавиша.** Проверь разрешение Input Monitoring, затем перезапусти приложение. В журнале должна быть строка `listen_access=True post_access=True tap=True`.
-- **Текст не вставляется, но распознаётся.** Проверь разрешение Accessibility.
-- **Перевод не работает.** Журнал покажет причину. Перевод требует выбранного языка и загруженной модели перевода.
-- **Fn (Globe) вызывает эмодзи или диктовку macOS.** Это системное поведение. Отключи его в System Settings → Keyboard или выбери другую клавишу.
-- **Журнал.** `~/Library/Logs/dictate-mac.log`. Открыть: `tail -f ~/Library/Logs/dictate-mac.log`.
-
-## Логотип
-
-Иконка и знак лежат в `logo/`:
-
-- `dictate-icon.svg`: иконка приложения;
-- `dictate-mark-light.svg` и `dictate-mark-dark.svg`: знак без фона для тёмных и светлых страниц;
-- `png/`: размеры от 16 до 1024 px;
-- `dictate.icns` (macOS) и `dictate.ico` (Windows).
-
-Буквы нарисованы штрихами, а не набраны шрифтом. Прозрачная обводка вокруг них вырезает кусочек полосок, поэтому знак одинаково выглядит на любом фоне.
-
-## Платформы
-
-| Платформа | Состояние |
+| Platform | State |
 |---|---|
-| macOS, Apple Silicon | работает, эта сборка |
-| Ubuntu (Linux) | в проекте есть порт, пока только Ubuntu |
-| Windows | в планах |
+| macOS, Apple Silicon | works, this build |
+| Ubuntu / Fedora (Linux) | a port exists; tests run in CI |
+| Windows | planned |
 
-## Благодарности
+## Credits
 
-Идея и исходная версия диктовки принадлежат **[lamas51](https://github.com/lamas51)**. Эта версия для Mac написана на её основе.
+The idea and the original dictation app belong to **[lamas51](https://github.com/lamas51)**. This Mac version is built on it.
 
-## Лицензия
+## License
 
-Не указана. Пока лицензия не выбрана, все права сохраняются за авторами.
+Not chosen yet. Until a license is chosen, all rights stay with the authors.

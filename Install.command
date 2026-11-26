@@ -9,46 +9,46 @@ APP_DEST="/Applications/Dictate.app"
 AGENT="$HOME/Library/LaunchAgents/local.bo.dictate.plist"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-fail() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; read -r -p "Нажми Enter, чтобы закрыть…" _; exit 1; }
+fail() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; read -r -p "Press Enter to close…" _; exit 1; }
 
-say "1/5  Проверяю Mac"
-[[ "$(uname -s)" == "Darwin" ]] || fail "Нужен macOS."
-[[ "$(uname -m)" == "arm64" ]] || fail "Нужен Mac с Apple Silicon (M1–M4). Intel не поддерживается."
-echo "Apple Silicon: ок"
+say "1/5  Checking the Mac"
+[[ "$(uname -s)" == "Darwin" ]] || fail "macOS is required."
+[[ "$(uname -m)" == "arm64" ]] || fail "An Apple Silicon Mac (M1–M4) is required. Intel is not supported."
+echo "Apple Silicon: ok"
 
-say "2/5  Ищу Python 3.12 (arm64)"
+say "2/5  Looking for Python 3.12 (arm64)"
 PYTHON_BIN="${PYTHON_BIN:-}"
 for candidate in python3.12 /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12; do
     if [[ -z "$PYTHON_BIN" ]] && command -v "$candidate" >/dev/null 2>&1; then PYTHON_BIN="$candidate"; fi
 done
 if [[ -z "$PYTHON_BIN" ]]; then
-    fail "Не найден Python 3.12. Установи его одним из способов и запусти установщик снова:
-  • с сайта python.org (macOS installer 3.12, universal2)
-  • или в Terminal: brew install python@3.12"
+    fail "Python 3.12 not found. Install it one of these ways and run the installer again:
+  • from python.org (macOS installer 3.12, universal2)
+  • or in Terminal: brew install python@3.12"
 fi
 "$PYTHON_BIN" -c 'import platform,sys; assert sys.version_info[:2]==(3,12) and platform.machine()=="arm64"' \
-    || fail "$PYTHON_BIN не подходит: нужен Python 3.12 для arm64 (проверь, что Terminal не запущен через Rosetta)."
-echo "Найден: $PYTHON_BIN"
+    || fail "$PYTHON_BIN does not fit: Python 3.12 for arm64 is required (check that Terminal is not running under Rosetta)."
+echo "Found: $PYTHON_BIN"
 
-say "3/5  Собираю приложение (несколько минут, нужен интернет для библиотек)"
+say "3/5  Building the app (a few minutes, internet is needed for libraries)"
 BUILD_OUT="$(mktemp -d "${TMPDIR:-/tmp}/dictate-dist.XXXXXX")"
 PYTHON_BIN="$PYTHON_BIN" DIST_DIR="$BUILD_OUT" bash "$HERE/build-mac.sh"
 BUILT="$BUILD_OUT/Dictate.app"
-[[ -d "$BUILT" ]] || fail "Сборка не создала Dictate.app. Журнал сборки смотри в папке .build-mac.* рядом с установщиком."
+[[ -d "$BUILT" ]] || fail "The build did not produce Dictate.app. See the build log in the .build-mac.* folder next to the installer."
 
-say "4/5  Ставлю в Applications"
+say "4/5  Installing into Applications"
 if [[ -e "$APP_DEST" ]]; then
     stamp="$(date +%H%M%S)"
     mv "$APP_DEST" "$HOME/.Trash/Dictate-before-install-$stamp.app"
-    echo "Старая версия перенесена в Корзину: Dictate-before-install-$stamp.app"
+    echo "The old version was moved to the Trash: Dictate-before-install-$stamp.app"
 fi
 ditto "$BUILT" "$APP_DEST"
 xattr -cr "$APP_DEST"
-echo "Установлено: $APP_DEST"
+echo "Installed: $APP_DEST"
 
-say "5/5  Автозапуск при входе в систему"
-read -r -p "Запускать Dictate при входе в систему? [y/N] " autostart
-if [[ "$autostart" =~ ^[YyДд]$ ]]; then
+say "5/5  Launch at login"
+read -r -p "Launch Dictate at login? [y/N] " autostart
+if [[ "$autostart" =~ ^[Yy]$ ]]; then
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,22 +62,22 @@ if [[ "$autostart" =~ ^[YyДд]$ ]]; then
 </dict>
 </plist>
 PLIST
-    echo "Автозапуск включён. Выключить: rm \"$AGENT\""
+    echo "Launch at login is on. To turn it off: rm \"$AGENT\""
 else
-    echo "Автозапуск не включён."
+    echo "Launch at login is off."
 fi
 
 cat <<'TEXT'
 
-Дальше нужно выдать три разрешения (один раз):
-  System Settings → Privacy & Security:
-  • Microphone      — включи Dictate
-  • Input Monitoring — нажми «+», добавь /Applications/Dictate.app, включи
-  • Accessibility    — то же самое (нужно для вставки текста)
-Затем открой Dictate (он появится в строке меню и внизу экрана капсулой).
-Первый запуск скачает модели распознавания и перевода (около 4 ГБ), это займёт несколько минут.
+Next, grant three permissions (once). Dictate opens a setup window that shows each one live;
+you can also use System Settings → Privacy & Security:
+  • Microphone       — turn Dictate on
+  • Input Monitoring — click "+", add /Applications/Dictate.app, turn it on
+  • Accessibility    — the same (needed to paste text)
+Then open Dictate (it appears in the menu bar and as a capsule at the bottom of the screen).
+The first launch downloads the recognition and translation models (about 4 GB); it takes a few minutes.
 TEXT
 
 open "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent" || true
 open "$APP_DEST" || true
-read -r -p "Готово. Нажми Enter, чтобы закрыть…" _
+read -r -p "Done. Press Enter to close…" _

@@ -10,3 +10,4 @@ __pycache__/
 
 # Xcode/IDE leftovers
 *.iconset/
+.venv-dmg/

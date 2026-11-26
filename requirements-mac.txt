@@ -9,3 +9,4 @@ pyobjc-framework-Cocoa>=10.3,<13
 pyobjc-framework-Quartz>=10.3,<13
 pyinstaller>=6.11,<7
 pyinstaller-hooks-contrib>=2025.0
+pyobjc-framework-AVFoundation>=10.3,<13

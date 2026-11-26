@@ -3,13 +3,13 @@
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
-    echo "Нужен Mac с Apple Silicon и Terminal без Rosetta." >&2
+    echo "An Apple Silicon Mac and a Terminal without Rosetta are required." >&2
     exit 1
 fi
 
 PYTHON_BIN="${PYTHON_BIN:-python3.12}"
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
-    echo "Установи Python 3.12 arm64; команда python3.12 должна работать в Terminal." >&2
+    echo "Install Python 3.12 (arm64); the python3.12 command must work in Terminal." >&2
     exit 1
 fi
 
@@ -18,7 +18,7 @@ import platform
 import sys
 
 if sys.version_info[:2] != (3, 12) or platform.machine() != "arm64":
-    raise SystemExit("Нужен Python 3.12 arm64. Проверь установку и отключи Rosetta.")
+    raise SystemExit("Python 3.12 arm64 is required. Check the installation and turn Rosetta off.")
 PY
 
 SCRIPT_DIR="$("$PYTHON_BIN" -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent)' "${BASH_SOURCE[0]}")"
@@ -26,7 +26,7 @@ VENV_DIR="$SCRIPT_DIR/.venv-mac"
 DIST_DIR="${DIST_DIR:-$SCRIPT_DIR/dist}"
 APP_PATH="$DIST_DIR/Dictate.app"
 if [[ -e "$APP_PATH" || -e "$DIST_DIR/Dictate" ]]; then
-    echo "В dist уже есть сборка. Перемести её в другую папку и повтори команду." >&2
+    echo "dist already holds a build. Move it elsewhere and run again." >&2
     exit 1
 fi
 
@@ -48,13 +48,13 @@ fi
     --osx-bundle-identifier local.bo.dictate \
     --distpath "$DIST_DIR" --workpath "$BUILD_DIR/work" --specpath "$BUILD_DIR" \
     --collect-all mlx_whisper --collect-all mlx --collect-all mlx_lm \
-    --collect-submodules transformers \
+    --collect-submodules transformers --hidden-import AVFoundation --hidden-import ApplicationServices --hidden-import panel \
     --collect-all tiktoken --collect-submodules tiktoken_ext \
     --copy-metadata mlx-whisper --copy-metadata mlx --copy-metadata mlx-lm --copy-metadata huggingface-hub \
     --copy-metadata transformers --copy-metadata tokenizers --copy-metadata safetensors \
     --copy-metadata regex --copy-metadata tqdm --copy-metadata packaging --copy-metadata filelock \
     --copy-metadata pyyaml --copy-metadata requests --copy-metadata numpy \
-    --add-data "$SCRIPT_DIR/logo/menubar.png:logo" \
+    --add-data "$SCRIPT_DIR/logo/menubar.png:logo" --add-data "$SCRIPT_DIR/logo/qwen.png:logo" \
     "$SCRIPT_DIR/dictate_mac.py"
 
 # sounddevice's PyInstaller hook bundles PortAudio from its macOS wheel.
@@ -68,7 +68,7 @@ plist_path = Path(sys.argv[1]) / "Contents" / "Info.plist"
 with plist_path.open("rb") as stream:
     info = plistlib.load(stream)
 info.update({
-    "NSMicrophoneUsageDescription": "Dictate записывает речь, пока удерживается горячая клавиша.",
+    "NSMicrophoneUsageDescription": "Dictate records your speech while the hotkey is held.",
     "LSUIElement": True,
     "CFBundleDisplayName": "Dictate",
     "CFBundleShortVersionString": "1.0.0",
@@ -84,5 +84,5 @@ PY
     -r='designated => identifier "local.bo.dictate"' "$APP_PATH"
 /usr/bin/codesign --verify --deep --strict "$APP_PATH"
 /usr/bin/lipo -verify_arch arm64 "$APP_PATH/Contents/MacOS/Dictate"
-echo "Сборка готова: $APP_PATH"
-echo "Перемести Dictate.app в Applications, затем открой и выдай разрешения."
+echo "Build ready: $APP_PATH"
+echo "Move Dictate.app to Applications, open it and grant the permissions."
