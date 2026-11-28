@@ -277,14 +277,36 @@ def _monogram_image(rgb, letter, size):
     return AppKit.NSImage.imageWithSize_flipped_drawingHandler_((size, size), False, draw)
 
 
+LOGO_FILES = {"local": "qwen", "gemini": "gemini", "grok": "grok", "mistral": "mistral", "deepseek": "deepseek",
+              "groq": "groq", "openrouter": "openrouter"}
+
+
+def _logo_file_image(name, size):
+    """A bundled logo, clipped to the same rounded square as app icons."""
+    import AppKit
+
+    source = AppKit.NSImage.alloc().initWithContentsOfFile_(_state["dm"].resource_path(f"logo/{name}.png"))
+    if source is None:
+        return None
+
+    def draw(rect):
+        if name == "gemini":   # a bare mark: give it a light tile
+            AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.97, 0.97, 0.98, 1).setFill()
+            AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(rect, size * 0.24, size * 0.24).fill()
+        AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(rect, size * 0.24, size * 0.24).addClip()
+        source.drawInRect_(rect)
+        return True
+
+    return AppKit.NSImage.imageWithSize_flipped_drawingHandler_((size, size), False, draw)
+
+
 def provider_image(provider, size=16):
     """NSImage logo of a provider: the vendor's Mac app icon when installed, else a drawn mark."""
     import AppKit
 
-    if provider == "local":
-        image = AppKit.NSImage.alloc().initWithContentsOfFile_(_state["dm"].resource_path("logo/qwen.png"))
+    if provider in LOGO_FILES:
+        image = _logo_file_image(LOGO_FILES[provider], size)
         if image is not None:
-            image.setSize_((size, size))
             return image
     if provider == "gemini":
         return _gemini_image(size)
@@ -316,7 +338,7 @@ def model_icon(key, size=24):
             view.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
             return view
     if key.startswith("gemini"):
-        return image_view(_gemini_image(size), size)
+        return image_view(provider_image("gemini", size), size)
     prefix = next((k for k in VENDOR_APPS if key.startswith(k)), None)
     icon = app_icon(VENDOR_APPS.get(prefix), size + 2) if prefix else None
     return icon if icon is not None else tile("waveform", BLUE, size - 2)

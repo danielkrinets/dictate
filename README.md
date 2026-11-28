@@ -5,7 +5,17 @@
 Local dictation for Apple Silicon. Hold a key, speak, release — the text appears in the active window. Recognition runs on your Mac with no internet. Translation is local too: no tokens, subscriptions or keys.
 
 <p align="center">
-  <img src="docs/screenshots/logo-icon-1024.png" width="200" alt="Dictate logo">
+  <img src="docs/screenshots/logo-icon-1024.png" width="160" alt="Dictate logo">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/panel-0-general.png" width="270" alt="General settings">
+  <img src="docs/screenshots/panel-1-models.png" width="270" alt="Model choice">
+  <img src="docs/screenshots/panel-2-history.png" width="270" alt="History">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/capsule-states.png" width="560" alt="Capsule: recording, processing, ready">
 </p>
 
 ## Features
@@ -14,13 +24,16 @@ Local dictation for Apple Silicon. Hold a key, speak, release — the text appea
 - **Pin to an app.** In the menu choose *Pin to app*: dictation is typed into that app even when it is minimised or in the background. Native apps get the keystrokes in the background; browsers and Electron apps are brought forward for a moment and your previous app comes back.
 - **Typed, not pasted.** The text is typed into the active app as keyboard events, so your clipboard is left alone (it is only the fallback).
 - **Structured text.** Tasks, steps and list items ("task 1 … task 2 …") go on separate lines; line breaks are typed as Shift+Return so chats do not send the message. Uses the chosen translation model (Claude or local Qwen); can be turned off in the menu.
-- **Hold to dictate.** Hold Right Option (default), speak, release. The key can be changed in the menu.
+- **Hold to dictate.** Hold Right Option (default), speak, release. Pick another key or record your own combination in the settings.
+- **Mouse buttons.** A mouse button can be the hotkey too. Buttons that only send a quick tap work as a toggle: tap to start, tap to finish.
+- **Extended recording.** Hands-free dictation that keeps going while you switch windows. Give it its own key, or double-tap the main one. Text for a pinned app in the background is typed once, at the end.
+- **No text field, no beep.** When nothing can take the text, it goes to the clipboard with a notification.
 - **Capsule at the bottom of the screen.** Red bars follow your voice, a white wave means processing, three dots mean ready.
 - **Translate as you speak.** Text language: no translation, English, Russian or Hebrew.
 - **Translate a selection.** Select text in any app and choose Translate selection → a language in the menu; the text is replaced by its translation.
 - **Duck background sound.** While the key is held, system sound (a video, music) drops to a fifth of its volume and comes back afterwards. Can be turned off in the menu.
 - **Model choice.** Recognition: Whisper Turbo, Small or Large v3. Translation: Qwen3 4B (recommended), Qwen2.5 3B or 7B.
-- **Translate with your Claude or ChatGPT account.** For Macs that cannot run a local model: choose *Claude Haiku, Sonnet or Opus* or *ChatGPT (your account)* under translation models. Dictate calls the official `claude` / `codex` command-line tool, which is signed in with your own account (run `claude` or `codex login` once). No API key is needed and Dictate stores no credentials. A phrase takes about 2–3 seconds.
+- **Cloud translation.** Providers: Claude, ChatGPT, Gemini, Grok, Mistral, DeepSeek, Groq and OpenRouter, each with its own model list. Access is either **your account** (the official `claude` / `codex` / `gemini` command-line tool, signed in by you) or **an API key**, which is kept in the macOS Keychain and never written to disk by Dictate.
 - **Right-click menu** on the capsule: microphone, language, models, hotkey, restart.
 - **Auto restart.** Every 30 minutes the app quietly restarts so a long session never slows down. While you are recording, and for 20 seconds after, the restart is postponed.
 - **Interface language** follows the system language (English or Russian).

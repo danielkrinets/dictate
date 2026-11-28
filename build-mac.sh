@@ -54,7 +54,7 @@ fi
     --copy-metadata transformers --copy-metadata tokenizers --copy-metadata safetensors \
     --copy-metadata regex --copy-metadata tqdm --copy-metadata packaging --copy-metadata filelock \
     --copy-metadata pyyaml --copy-metadata requests --copy-metadata numpy \
-    --add-data "$SCRIPT_DIR/logo/menubar.png:logo" --add-data "$SCRIPT_DIR/logo/qwen.png:logo" \
+    --add-data "$SCRIPT_DIR/logo/menubar.png:logo" --add-data "$SCRIPT_DIR/logo/qwen.png:logo" --add-data "$SCRIPT_DIR/logo/gemini.png:logo" --add-data "$SCRIPT_DIR/logo/grok.png:logo" --add-data "$SCRIPT_DIR/logo/mistral.png:logo" --add-data "$SCRIPT_DIR/logo/deepseek.png:logo" --add-data "$SCRIPT_DIR/logo/groq.png:logo" --add-data "$SCRIPT_DIR/logo/openrouter.png:logo" \
     "$SCRIPT_DIR/dictate_mac.py"
 
 # sounddevice's PyInstaller hook bundles PortAudio from its macOS wheel.

@@ -167,6 +167,9 @@ HOTKEYS = {
 DEFAULT_HOTKEY = "right_option"
 KEY_NAMES = {"alt_r": "Right Option", "alt_l": "Left Option", "cmd_r": "Right Command", "cmd_l": "Left Command",
              "ctrl_r": "Right Control", "ctrl_l": "Left Control", "fn": "Fn"}
+# Extra mouse buttons (Quartz button number 2 = middle, 3/4 = side, 5+ = other extra buttons).
+KEY_NAMES.update({f"mouse{n}": ("Middle mouse button" if n == 2 else f"Mouse button {n + 1}") for n in range(2, 32)})
+DOUBLE_PRESS_SECONDS = 0.4
 
 
 def load_custom_hotkey():
@@ -195,6 +198,7 @@ EXT_HOTKEYS = {
     "left_option": ("Left Option", [("alt_l",)]),
     "fn": ("Fn (Globe)", [("fn",)]),
     "ctrl_option": ("Control + Option", [("ctrl_l", "ctrl_r"), ("alt_l", "alt_r")]),
+    "double": ("Double press of the main key", []),
 }
 
 _log_last_date = None
@@ -1500,6 +1504,7 @@ class ModifierListener:
         self.on_press = on_press
         self.on_release = on_release
         self.on_other_key = on_other_key
+        self.swallow = None   # name -> bool: mouse buttons bound to a hotkey are not passed on
         self.down = set()
         self.trusted = False
         self._loop = None
@@ -1572,15 +1577,31 @@ class ModifierListener:
                             Quartz.CGEventGetFlags(event), masks)
                     elif event_type == Quartz.kCGEventKeyDown:
                         self.handle_key_down()
+                    elif event_type in (Quartz.kCGEventOtherMouseDown, Quartz.kCGEventOtherMouseUp):
+                        button = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGMouseEventButtonNumber)
+                        name = f"mouse{button}"
+                        down = event_type == Quartz.kCGEventOtherMouseDown
+                        if down:
+                            log(f"[hotkey] mouse button {button + 1} pressed")
+                        (self.on_press if down else self.on_release)(self._key(name))
+                        if self.swallow is not None and self.swallow(name):
+                            return None   # the bound button must not also go Back/Forward
                 except Exception as exc:
                     log(f"[hotkey] {type(exc).__name__}: {exc}")
                 return event
 
             mask = (Quartz.CGEventMaskBit(Quartz.kCGEventFlagsChanged)
-                    | Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown))
+                    | Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown)
+                    | Quartz.CGEventMaskBit(Quartz.kCGEventOtherMouseDown)
+                    | Quartz.CGEventMaskBit(Quartz.kCGEventOtherMouseUp))
+            # An active tap (only bound mouse buttons are ever swallowed); listen-only as a fallback.
             self._tap = Quartz.CGEventTapCreate(
                 Quartz.kCGSessionEventTap, Quartz.kCGHeadInsertEventTap,
-                Quartz.kCGEventTapOptionListenOnly, mask, callback, None)
+                Quartz.kCGEventTapOptionDefault, mask, callback, None)
+            if self._tap is None:
+                self._tap = Quartz.CGEventTapCreate(
+                    Quartz.kCGSessionEventTap, Quartz.kCGHeadInsertEventTap,
+                    Quartz.kCGEventTapOptionListenOnly, mask, callback, None)
             if self._tap is None:
                 return
             source = Quartz.CFMachPortCreateRunLoopSource(None, self._tap, 0)
@@ -2084,12 +2105,43 @@ class DictationController:
         self.worker = None
         self.extended = False
         self.lock = threading.Lock()
-        self.hotkey = HotkeyState(self.start_recording, self.stop_recording, self.cancel_recording,
+        self._press_at = 0.0
+        self._tap_end = 0.0
+        self._latched = False
+        self.hotkey = HotkeyState(self._hold_start, self._hold_stop, self.cancel_recording,
                                   HOTKEYS[self.hotkey_choice][1])
         self.ext_choice = load_setting(HOTKEY_CONFIG_PATH, "extended", EXT_HOTKEYS, "none")
         self.ext_hotkey = HotkeyState(self.toggle_extended, lambda: None, None, EXT_HOTKEYS[self.ext_choice][1])
         if not EXT_HOTKEYS[self.ext_choice][1]:
             self.ext_hotkey.groups = []
+
+    def _hold_start(self):
+        """Hold the key to dictate. A key that only taps (a mouse button that sends an instant
+        keystroke) latches instead: tap to start, tap to finish, double-tap for extended recording."""
+        now = time.monotonic()
+        if self._latched:
+            self._latched = False
+            if now - self._tap_end < DOUBLE_PRESS_SECONDS and self.recording:
+                self.extended = True
+                log("[REC] double tap — extended recording")
+                self._pill("extended")
+            else:
+                threading.Thread(target=self.stop_recording, daemon=True).start()
+            return False
+        self._press_at = now
+        return self.start_recording()
+
+    def _hold_stop(self):
+        now = time.monotonic()
+        if now - self._press_at < MIN_RECORD_SECONDS and self.recording and not self.extended:
+            self._latched = True    # a tap: keep recording until the next tap
+            self._tap_end = now
+            return
+        self.stop_recording()
+
+    def is_bound_button(self, name):
+        groups = self.hotkey.groups + self.ext_hotkey.groups
+        return name.startswith("mouse") and any(name in g for g in groups)
 
     def toggle_extended(self):
         threading.Thread(target=self.stop_extended if self.extended else self.start_extended, daemon=True).start()
@@ -2438,7 +2490,7 @@ class DictationController:
         if self.recording:
             return
         log("[hotkey] recording a custom hotkey")
-        notify("Dictate: new hotkey", t("Press and release the keys you want to hold"))
+        notify("Dictate: new hotkey", t("Press and release the keys or mouse button you want to hold"))
 
         def done(names):
             set_custom_hotkey(names, EXT_HOTKEYS if extended else HOTKEYS)
@@ -2656,6 +2708,7 @@ def main():
     threading.Thread(target=warm_up_model, args=(controller.choice, lambda: pill.set_state("idle")),
                      daemon=True).start()
     listener = ModifierListener(controller.key_press, controller.key_release, controller.key_other)
+    listener.swallow = controller.is_bound_button
     try:
         if not listener.start():
             log("[hotkey] Input Monitoring permission needed (and Accessibility for paste)")
