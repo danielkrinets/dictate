@@ -1,4 +1,4 @@
-# Dictate for Mac
+# Dictate
 
 **English** · [Русский](README.ru.md)
 
@@ -102,9 +102,9 @@ Models live in `~/.cache/huggingface`. You can delete them at any time; the app 
 
 | Platform | State |
 |---|---|
-| macOS, Apple Silicon | works, this build |
-| Ubuntu / Fedora (Linux) | a port exists; tests run in CI |
-| Windows | planned |
+| macOS, Apple Silicon | ✅ works, tested — `Dictate.dmg` in [Releases](https://github.com/danielkrinets/dictate/releases) |
+| Windows | ⚠️ **not tested** — [`windows/`](windows/) |
+| Linux: Ubuntu, Arch | ⚠️ **not tested** — [`linux/`](linux/) |
 
 ## Credits
 

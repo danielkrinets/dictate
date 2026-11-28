@@ -1,4 +1,4 @@
-# Dictate для Mac
+# Dictate
 
 [English](README.md) · **Русский**
 
@@ -146,9 +146,9 @@ tccutil reset All local.bo.dictate
 
 | Платформа | Состояние |
 |---|---|
-| macOS, Apple Silicon | работает, эта сборка |
-| Ubuntu (Linux) | в проекте есть порт, пока только Ubuntu |
-| Windows | в планах |
+| macOS, Apple Silicon | ✅ работает, проверено — `Dictate.dmg` в [Releases](https://github.com/danielkrinets/dictate/releases) |
+| Windows | ⚠️ **не протестировано** — [`windows/`](windows/) |
+| Linux: Ubuntu, Arch | ⚠️ **не протестировано** — [`linux/`](linux/) |
 
 ## Благодарности
 
