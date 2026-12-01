@@ -48,7 +48,7 @@ fi
     --osx-bundle-identifier local.bo.dictate \
     --distpath "$DIST_DIR" --workpath "$BUILD_DIR/work" --specpath "$BUILD_DIR" \
     --collect-all mlx_whisper --collect-all mlx --collect-all mlx_lm \
-    --collect-submodules transformers --hidden-import AVFoundation --hidden-import ApplicationServices --hidden-import panel \
+    --collect-submodules transformers --hidden-import AVFoundation --hidden-import ApplicationServices --hidden-import UserNotifications --hidden-import panel \
     --collect-all tiktoken --collect-submodules tiktoken_ext \
     --copy-metadata mlx-whisper --copy-metadata mlx --copy-metadata mlx-lm --copy-metadata huggingface-hub \
     --copy-metadata transformers --copy-metadata tokenizers --copy-metadata safetensors \

@@ -27,6 +27,12 @@ Local dictation for Apple Silicon. Hold a key, speak, release — the text appea
 - **Hold to dictate.** Hold Right Option (default), speak, release. Pick another key or record your own combination in the settings.
 - **Mouse buttons.** A mouse button can be the hotkey too. Buttons that only send a quick tap work as a toggle: tap to start, tap to finish.
 - **Extended recording.** Hands-free dictation that keeps going while you switch windows. Give it its own key, or double-tap the main one. Text for a pinned app in the background is typed once, at the end.
+- **"Dictate it!"** Say it at the end and the text is sent with Return.
+- **Dictionary, style, shorten.** Fix words Whisper gets wrong, rewrite every message in a style of up to three words, or cut the water out of long dictations.
+- **Double Ctrl** switches between three languages you choose. **Ctrl+Option+V** pastes the last text again.
+- **Stats** with activity rings and trophies from 10K to 1B words.
+- **Quota guard.** When Claude hits its limit, translation moves to the local Qwen for an hour.
+- **Capsule** you can drag, reshape and center; the settings morph out of it like the Dynamic Island ([demo](docs/screenshots/animation-demo.mp4)).
 - **No text field, no beep.** When nothing can take the text, it goes to the clipboard with a notification.
 - **Capsule at the bottom of the screen.** Red bars follow your voice, a white wave means processing, three dots mean ready.
 - **Translate as you speak.** Text language: no translation, English, Russian or Hebrew.

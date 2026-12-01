@@ -35,6 +35,7 @@ PIN_APPS = ("net.whatsapp.WhatsApp", "ru.keepcoder.Telegram", "org.telegram.desk
             "notion.id", "md.obsidian", "com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode", "com.apple.dt.Xcode",
             "com.apple.Terminal", "com.googlecode.iterm2", "com.apple.iWork.Pages", "com.microsoft.Word",
             "com.figma.Desktop", "com.linear", "com.apple.TextEdit")
+GREEN = (0.2, 0.78, 0.35)
 BLUE, PURPLE, ORANGE, RED, GRAY = ((0.04, 0.52, 1.0), (0.69, 0.32, 0.87), (1.0, 0.62, 0.04), (1.0, 0.27, 0.23),
                                    (0.56, 0.56, 0.58))
 
@@ -506,8 +507,9 @@ def page_general(dm, controller, width, height):
          popup([t(dm.LANG_TITLES[c]).replace("→ ", "") for c in choices],
                choices.index(controller.choice) if controller.choice in choices else 0,
                lambda s: controller.choose_language(choices[s.indexOfSelectedItem()])), None),
-        (tile("text.alignleft", BLUE), t("Structure text"), None,
-         switch(dm.structure_enabled(), controller.set_structure), None),
+        (tile("scissors", BLUE), t("Shorten"), None,
+         popup([t(v) for v in dm.SHORTEN_MODES.values()], list(dm.SHORTEN_MODES).index(dm._shorten["mode"]),
+               lambda s: controller.set_shorten(list(dm.SHORTEN_MODES)[s.indexOfSelectedItem()]), 150), None),
         (tile("speaker.wave.2.fill", ORANGE), t("Duck sound"), None,
          switch(controller.ducker.enabled, controller.ducker.set_enabled), None)])
     found = dm.list_mic_sources(refresh=not controller.recording)
@@ -539,6 +541,202 @@ def page_general(dm, controller, width, height):
         (tile("waveform", BLUE), t("Extended recording"), None,
          hotkey_popup(dm, controller, keys, extended=True), None),
         (app_icon(dm.pinned.bundle, 24) or tile("pin.fill", ORANGE), t("Type into"), None, pin_popup, None)])
+    extras_section(page, dm, controller)
+    pill = getattr(controller, "pill", None)
+    if pill is not None:
+        import AppKit
+
+        shapes = list(dm.PILL_SHAPES)
+        centre = AppKit.NSButton.buttonWithTitle_target_action_(t("Center"), None, None)
+        centre.setControlSize_(AppKit.NSControlSizeSmall)
+        centre.setBezelStyle_(AppKit.NSBezelStyleRounded)
+        centre.sizeToFit()
+        bind(centre, lambda s: pill.center())
+        page.caption(t("Capsule"))
+        page.group([
+            (tile("capsule.fill", GRAY), t("Shape"), None,
+             popup([t(v[0]) for v in dm.PILL_SHAPES.values()], shapes.index(pill.shape),
+                   lambda s: pill.set_shape(shapes[s.indexOfSelectedItem()]), 150), None),
+            (tile("arrow.up.and.down.and.arrow.left.and.right", GRAY), t("Position"), t("Drag the capsule to move it"),
+             centre, None)])
+    return page.finish(height)
+
+
+def text_field(text, placeholder, on_done, w=150):
+    import AppKit
+
+    field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, 22))
+    field.setStringValue_(text)
+    field.setPlaceholderString_(placeholder)
+    field.setControlSize_(AppKit.NSControlSizeSmall)
+    field.setFont_(AppKit.NSFont.systemFontOfSize_(12))
+    field.setBezelStyle_(AppKit.NSTextFieldRoundedBezel)
+    bind(field, lambda f: on_done(f.stringValue()))
+    return field
+
+
+def extras_section(page, dm, controller):
+    import AppKit
+
+    def set_style(value):
+        words = value.split()[:3]
+        dm.save_extra("style", " ".join(words))
+        threading_sync()
+
+    def threading_sync():
+        import threading
+        threading.Thread(target=dm.sync_translator, args=(controller.choice,), daemon=True).start()
+
+    choices = list(dm.LANG_CHOICES)
+    names = ["—"] + [t("Off") if c == "off" else c[3:].upper() for c in choices]
+    cycle = list(dm._extras["lang_cycle"]) + [None] * 3
+    box = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 162, 22))
+
+    def picked(slot):
+        def done(sender):
+            index = sender.indexOfSelectedItem()
+            current = (list(dm._extras["lang_cycle"]) + [None] * 3)[:3]
+            current[slot] = choices[index - 1] if index else None
+            dm.save_extra("lang_cycle", [c for c in current if c])
+        return done
+
+    for slot in range(3):
+        button = popup(names, choices.index(cycle[slot]) + 1 if cycle[slot] in choices else 0, picked(slot), 52)
+        button.setFrame_(AppKit.NSMakeRect(slot * 55, 0, 52, 22))
+        box.addSubview_(button)
+    page.caption(t("Text"))
+    page.group([
+        (tile("paintbrush.fill", PURPLE), t("Style"), t("Up to 3 words, any language"),
+         text_field(dm._extras["style"], t("e.g. polite formal"), set_style, 118), None),
+        (tile("character.bubble.fill", BLUE), "2× Ctrl", None, box, None),
+        (tile("paperplane.fill", GREEN), t("\"Dictate it\" sends"), None,
+         switch(dm._extras["send_command"], lambda on: dm.save_extra("send_command", bool(on))), None)])
+    page.note(t("Double Ctrl switches between these languages. Ctrl+Option+V pastes the last text again."))
+    entries = dm.load_dictionary()
+    lines = "\n".join(f"{k} = {v}" for k, v in entries.items())
+    page.caption(t("Dictionary"))
+    scroll = AppKit.NSScrollView.alloc().initWithFrame_(AppKit.NSMakeRect(12, page.y, page.inner, 70))
+    scroll.setHasVerticalScroller_(True)
+    scroll.setBorderType_(AppKit.NSNoBorder)
+    scroll.setDrawsBackground_(False)
+    view = AppKit.NSTextView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, page.inner, 70))
+    view.setString_(lines)
+    view.setFont_(AppKit.NSFont.monospacedSystemFontOfSize_weight_(11, AppKit.NSFontWeightRegular))
+    view.setDrawsBackground_(True)
+    view.setBackgroundColor_(_white(0.06))
+    view.setTextColor_(_white(0.85))
+    view.setAutomaticQuoteSubstitutionEnabled_(False)
+    view.setAutomaticDashSubstitutionEnabled_(False)
+    scroll.setDocumentView_(view)
+    scroll.setWantsLayer_(True)
+    scroll.layer().setCornerRadius_(8)
+    page.view.addSubview_(scroll)
+    _state["dictionary_view"] = view
+    page.y += 76
+    save = AppKit.NSButton.buttonWithTitle_target_action_(t("Save"), None, None)
+    save.setControlSize_(AppKit.NSControlSizeSmall)
+    save.sizeToFit()
+    save.setFrameOrigin_((page.w - 12 - save.frame().size.width, page.y))
+
+    def store(sender):
+        entries = {}
+        for line in view.string().splitlines():
+            if "=" in line:
+                wrong, right = line.split("=", 1)
+                if wrong.strip():
+                    entries[wrong.strip()] = right.strip()
+        dm.save_dictionary(entries)
+        flash(t("Saved"))
+
+    bind(save, store)
+    page.view.addSubview_(save)
+    page.view.addSubview_(label(t("One per line: heard = wanted"), 16, page.y + 3, page.inner - 80, 14, 10.5, alpha=0.45))
+    page.y += 30
+
+
+def ring_layer(cx, cy, radius, width, fraction, rgb):
+    import Quartz
+
+    group = Quartz.CALayer.layer()
+    for value, alpha in ((1.0, 0.18), (max(0.0, min(1.0, fraction)), 1.0)):
+        shape = Quartz.CAShapeLayer.layer()
+        path = Quartz.CGPathCreateMutable()
+        Quartz.CGPathAddArc(path, None, cx, cy, radius, -1.5708, -1.5708 + 6.28318, False)
+        shape.setPath_(path)
+        shape.setFillColor_(None)
+        shape.setStrokeColor_(Quartz.CGColorCreateGenericRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, alpha))
+        shape.setLineWidth_(width)
+        shape.setLineCap_(Quartz.kCALineCapRound)
+        shape.setStrokeEnd_(value if value > 0 else 0.0001)
+        group.addSublayer_(shape)
+    return group
+
+
+def short_number(n):
+    for size, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")):
+        if n >= size:
+            value = n / size
+            return (f"{value:.1f}".rstrip("0").rstrip(".") if value < 100 else f"{value:.0f}") + suffix
+    return str(int(n))
+
+
+DAY_GOAL, WEEK_GOAL = 1_000, 5_000
+
+
+def page_stats(dm, controller, width, height):
+    import AppKit
+
+    page = Page(width)
+    data = dm.stats.summary()
+    rings = (("today", data["today"] / DAY_GOAL, (255, 55, 95), t("Today"), f"{short_number(data['today'])} / {short_number(DAY_GOAL)}"),
+             ("week", data["week"] / WEEK_GOAL, (160, 230, 50), t("Week"), f"{short_number(data['week'])} / {short_number(WEEK_GOAL)}"),
+             ("goal", (data["words"] - data["previous"]) / max(1, data["goal"] - data["previous"]), (60, 210, 230),
+              t("Next trophy"), f"{short_number(data['words'])} / {short_number(data['goal'])}"))
+    box = flipped(12, page.y, page.inner, 132)
+    box.setWantsLayer_(True)
+    size = 124
+    for index, (_key, fraction, rgb, _title, _value) in enumerate(rings):
+        box.layer().addSublayer_(ring_layer(10 + size / 2, 66, size / 2 - 8 - index * 17, 13, fraction, rgb))
+    for index, (_key, _fraction, rgb, title, value_text) in enumerate(rings):
+        y = 22 + index * 34
+        name = label(title, size + 24, y, page.inner - size - 30, 14, 11, AppKit.NSFontWeightSemibold)
+        name.setTextColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1))
+        box.addSubview_(name)
+        box.addSubview_(label(value_text, size + 24, y + 14, page.inner - size - 30, 16, 13, AppKit.NSFontWeightBold))
+    page.view.addSubview_(box)
+    page.y += 140
+    minutes = data["saved"] / 60
+    saved = f"{minutes / 60:.1f} h" if minutes >= 90 else f"{minutes:.0f} min"
+    page.group([
+        (tile("text.word.spacing", BLUE), t("Words"), None, value(f"{data['words']:,}".replace(",", " ")), None),
+        (tile("clock.fill", ORANGE), t("Time saved"), t("vs typing, 40 wpm"), value(saved), None),
+        (tile("flame.fill", RED), t("Streak"), None, value(t("{n} days", n=data["streak"])), None)])
+    page.caption(t("Last 7 days"))
+    chart = flipped(12, page.y, page.inner, 56)
+    top = max(1, max(data["last7"]))
+    bar_w = (page.inner - 6 * 8) / 7
+    for index, words in enumerate(data["last7"]):
+        h = max(3, 44 * words / top)
+        bar = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(index * (bar_w + 8), 48 - h, bar_w, h))
+        bar.setWantsLayer_(True)
+        bar.layer().setCornerRadius_(3)
+        bar.layer().setBackgroundColor_((AppKit.NSColor.systemBlueColor() if index == 6 else _white(0.25)).CGColor())
+        chart.addSubview_(bar)
+    page.view.addSubview_(chart)
+    page.y += 64
+    page.caption(t("Trophies"))
+    shelf = flipped(12, page.y, page.inner, 52)
+    step = page.inner / len(dm.GOALS)
+    for index, goal in enumerate(dm.GOALS):
+        won = goal in data["trophies"]
+        icon = symbol("trophy.fill" if won else "trophy", 18,
+                      AppKit.NSColor.systemYellowColor() if won else _white(0.25),
+                      x=index * step + (step - 24) / 2, y=0, box=24)
+        shelf.addSubview_(icon)
+        shelf.addSubview_(label(short_number(goal), index * step, 28, step, 14, 10.5,
+                                AppKit.NSFontWeightSemibold, 1.0 if won else 0.4, AppKit.NSTextAlignmentCenter))
+    page.view.addSubview_(shelf)
+    page.y += 60
     return page.finish(height)
 
 
@@ -709,7 +907,7 @@ def page_history(dm, controller, width, height):
     return page.finish(height)
 
 
-TABS = (("General", page_general), ("Models", page_models), ("History", page_history))
+TABS = (("General", page_general), ("Models", page_models), ("History", page_history), ("Stats", page_stats))
 
 
 # ───────────────────────────── window ─────────────────────────────
@@ -867,59 +1065,91 @@ def _keyframes(layer, key, values, times, duration, timing):
     layer.addAnimation_forKey_(animation, key)
 
 
+def _ease_in_out(x):
+    x = max(0.0, min(1.0, x))
+    return 4 * x * x * x if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2
+
+
+def _ease_out(x):
+    x = max(0.0, min(1.0, x))
+    return 1 - (1 - x) ** 3
+
+
+def _settle(x, omega=9.0):
+    """A critically damped spring on 0..1: fast start, soft landing, never past the target
+    (the Dynamic Island feel without the bounce). Normalised so it ends exactly at 1."""
+    import math
+    x = max(0.0, min(1.0, x))
+    f = lambda v: 1 - (1 + omega * v) * math.exp(-omega * v)
+    return f(x) / f(1.0)
+
+
+def _morph_frames(pill, final, steps=40):
+    """Like the Dynamic Island: the capsule grows in every direction at once from where it sits,
+    staying fully rounded until it is big, then its corners settle to the window's radius."""
+    frames = []
+    p_bottom, f_bottom = pill.origin.y + pill.size.height, final.origin.y + final.size.height
+    p_cx, f_cx = pill.origin.x + pill.size.width / 2, final.origin.x + final.size.width / 2
+    for k in range(steps + 1):
+        e = _settle(k / steps)
+        w = pill.size.width + (final.size.width - pill.size.width) * e
+        h = pill.size.height + (final.size.height - pill.size.height) * e
+        bottom = p_bottom + (f_bottom - p_bottom) * e
+        cx = p_cx + (f_cx - p_cx) * e
+        r = min(min(w, h) / 2, pill.size.height / 2 + (RADIUS * 2.2 - pill.size.height / 2) * e)
+        r = r + (RADIUS - r) * max(0.0, (e - 0.75) / 0.25)
+        frames.append(((w, h), (cx, bottom - h / 2), r))
+    return frames
+
+
 def _drop(opening):
-    """Pill ↔ window in one continuous spring: size, position and corner radius move together,
-    so the window grows straight out of the capsule like a drop (no stages)."""
+    """PowerPoint-style morph: the capsule itself becomes the window in one smooth motion (and back)."""
     import AppKit
     import Quartz
 
     blob, pill, final = _state["blob"], _state["pill_rect"], _state["final_rect"]
-    pill_shape = (((0, 0), (pill.size.width, pill.size.height)),
-                  (pill.origin.x + pill.size.width / 2, pill.origin.y + pill.size.height / 2), pill.size.height / 2)
-    final_shape = (((0, 0), (final.size.width, final.size.height)),
-                   (final.origin.x + final.size.width / 2, final.origin.y + final.size.height / 2), RADIUS)
-    start, end = (pill_shape, final_shape) if opening else (final_shape, pill_shape)
+    shapes = _morph_frames(pill, final)
+    if not opening:
+        shapes.reverse()
+    duration = 0.5 if opening else 0.34
+    times = [k / (len(shapes) - 1) for k in range(len(shapes))]
+    end = shapes[-1]
     Quartz.CATransaction.begin()
     Quartz.CATransaction.setDisableActions_(True)
-    blob.setBounds_(end[0])
+    blob.setBounds_(((0, 0), end[0]))
     blob.setPosition_(end[1])
     blob.setCornerRadius_(end[2])
     blob.setOpacity_(1.0 if opening else 0.0)
     Quartz.CATransaction.commit()
-    for key, a_value, b_value in (("bounds", AppKit.NSValue.valueWithRect_(start[0]), AppKit.NSValue.valueWithRect_(end[0])),
-                                  ("position", AppKit.NSValue.valueWithPoint_(start[1]), AppKit.NSValue.valueWithPoint_(end[1])),
-                                  ("cornerRadius", start[2], end[2])):
-        if opening:
-            animation = Quartz.CASpringAnimation.animationWithKeyPath_(key)
-            animation.setDamping_(20.0)
-            animation.setStiffness_(190.0)
-            animation.setMass_(1.0)
-            animation.setDuration_(animation.settlingDuration())
-        else:
-            animation = Quartz.CABasicAnimation.animationWithKeyPath_(key)
-            animation.setDuration_(0.26)
-            animation.setTimingFunction_(_timing(0.5, 0.0, 0.75, 0.3))
-        animation.setFromValue_(a_value)
-        animation.setToValue_(b_value)
-        blob.addAnimation_forKey_(animation, key)
-    if not opening:   # at the end the drop is the capsule again; the real capsule takes over
+    linear = (0.0, 0.0, 1.0, 1.0)    # the easing is in the frames themselves
+    _keyframes(blob, "bounds", [AppKit.NSValue.valueWithRect_(((0, 0), sz)) for sz, _c, _r in shapes], times, duration, linear)
+    _keyframes(blob, "position", [AppKit.NSValue.valueWithPoint_(c) for _s, c, _r in shapes], times, duration, linear)
+    _keyframes(blob, "cornerRadius", [r for _s, _c, r in shapes], times, duration, linear)
+    if not opening:   # at the end the shape is the capsule again; the real capsule takes over
         fade = Quartz.CABasicAnimation.animationWithKeyPath_("opacity")
         fade.setFromValue_(1.0)
         fade.setToValue_(0.0)
-        fade.setBeginTime_(Quartz.CACurrentMediaTime() + 0.22)
-        fade.setDuration_(0.05)
+        fade.setBeginTime_(Quartz.CACurrentMediaTime() + duration - 0.03)
+        fade.setDuration_(0.03)
         fade.setFillMode_(Quartz.kCAFillModeBackwards)
         blob.addAnimation_forKey_(fade, "opacity")
     layer = _state["content"].layer()
     animation = Quartz.CABasicAnimation.animationWithKeyPath_("opacity")
     animation.setFromValue_(0.0 if opening else 1.0)
     animation.setToValue_(1.0 if opening else 0.0)
-    animation.setDuration_(0.22 if opening else 0.09)
+    animation.setDuration_(0.22 if opening else 0.08)
+    animation.setTimingFunction_(_timing(0.4, 0.0, 0.2, 1.0))
     if opening:
-        animation.setBeginTime_(Quartz.CACurrentMediaTime() + 0.2)
+        animation.setBeginTime_(Quartz.CACurrentMediaTime() + duration * 0.62)
         animation.setFillMode_(Quartz.kCAFillModeBackwards)
     layer.addAnimation_forKey_(animation, "opacity")
     layer.setOpacity_(1.0 if opening else 0.0)
+    capsule = _state.get("capsule_window")
+    if capsule is not None:      # the capsule becomes the window, so it is not shown twice
+        if opening:
+            capsule.setAlphaValue_(0.0)
+        else:
+            _after(duration, lambda: capsule.setAlphaValue_(_state.get("capsule_alpha", 0.7)))
 
 
 def close():
@@ -938,7 +1168,7 @@ def close():
         window.orderOut_(None)
         _state["busy"] = False
 
-    _after(0.28, done)
+    _after(0.36, done)
 
 
 def toggle(dm, controller, anchor_view):
@@ -955,6 +1185,9 @@ def toggle(dm, controller, anchor_view):
     show_tab(_state.get("tab", 0))
     _state["tabs"].setSelectedSegment_(_state.get("tab", 0))
     pill = anchor_view.window().frame() if anchor_view is not None and anchor_view.window() is not None else None
+    if pill is not None:
+        _state["capsule_window"] = anchor_view.window()
+        _state["capsule_alpha"] = anchor_view.window().alphaValue()
     screen = (anchor_view.window().screen() if pill is not None else AppKit.NSScreen.mainScreen()).visibleFrame()
     if pill is None:
         pill = AppKit.NSMakeRect(screen.origin.x + screen.size.width / 2 - 20, screen.origin.y + 100, 40, 30)

@@ -63,6 +63,14 @@ STREAM_MIN = 1.2        # a piece is at least this long
 STREAM_MAX = 14.0       # a piece without a pause is cut here anyway
 OWN_EVENT = 0x44494354  # marks keystrokes Dictate types itself, so the hotkey tap ignores them
 PILL_BAR_W, PILL_BAR_STEP = 2.6, 5.4
+PILL_CONFIG_PATH = os.path.expanduser("~/.config/dictate/pill.json")
+# shape id -> (title, width, height, corner radius; None = half the height)
+PILL_SHAPES = {
+    "capsule": ("Capsule", 40, 30, None),
+    "circle": ("Circle", 30, 30, None),
+    "square": ("Rounded square", 30, 30, 8),
+    "wide": ("Wide bar", 60, 18, None),
+}
 
 # id -> (menu title, Hugging Face repo, download size). Switchable from the capsule menu.
 WHISPER_MODELS = {
@@ -163,6 +171,7 @@ HOTKEYS = {
     "right_command": ("Right Command", [("cmd_r",)]),
     "fn": ("Fn (Globe)", [("fn",)]),
     "ctrl_option": ("Control + Option", [("ctrl_l", "ctrl_r"), ("alt_l", "alt_r")]),
+    "fn_ctrl": ("Fn + Control", [("fn",), ("ctrl_l", "ctrl_r")]),
 }
 DEFAULT_HOTKEY = "right_option"
 KEY_NAMES = {"alt_r": "Right Option", "alt_l": "Left Option", "cmd_r": "Right Command", "cmd_l": "Left Command",
@@ -198,6 +207,7 @@ EXT_HOTKEYS = {
     "left_option": ("Left Option", [("alt_l",)]),
     "fn": ("Fn (Globe)", [("fn",)]),
     "ctrl_option": ("Control + Option", [("ctrl_l", "ctrl_r"), ("alt_l", "alt_r")]),
+    "fn_ctrl": ("Fn + Control", [("fn",), ("ctrl_l", "ctrl_r")]),
     "double": ("Double press of the main key", []),
 }
 
@@ -287,8 +297,23 @@ def whisper_entry():
     return WHISPER_MODELS[_models["whisper"]]
 
 
+# When the cloud model runs out of its limit (or fails), Dictate falls back to the local Qwen for a while,
+# so your Claude/Codex quota stays for your own work and dictation keeps going.
+FALLBACK_SECONDS = 3600
+FALLBACK_LOCAL = "qwen3-4b"
+LIMIT_WORDS = re.compile(r"limit|quota|rate|429|usage|exceed|credit|overloaded|authenticat|log ?in|time limit", re.I)
+_fallback = {"until": 0.0}
+
+
+def fallback_entry():
+    name, repo, size = TRANSLATE_MODELS[FALLBACK_LOCAL]
+    return name, repo, size
+
+
 def translate_entry():
     name, repo, size = TRANSLATE_MODELS[_models["translate"]]
+    if repo.startswith("cloud:") and time.time() < _fallback["until"] and model_cached(fallback_entry()[1]):
+        return fallback_entry()
     return name, resolve_repo(repo), size
 
 
@@ -479,7 +504,7 @@ def structure_enabled():
 
 
 def load_structure_setting():
-    _structure["on"] = load_setting(STRUCTURE_CONFIG_PATH, "structure", ("on", "off"), "off") == "on"
+    _structure["on"] = False   # retired: it rewrote too much; Shorten replaces it
 
 
 def should_structure(text):
@@ -613,13 +638,29 @@ class LocalTranslator:
         if entry[1].startswith("api:"):
             _, kind, model = entry[1].split(":", 2)
             started = time.time()
-            out = api_translate(kind, model, text, system)
+            try:
+                out = api_translate(kind, model, text, system)
+            except Exception as exc:
+                if not LIMIT_WORDS.search(str(exc)) or not model_cached(fallback_entry()[1]):
+                    raise
+                _fallback["until"] = time.time() + FALLBACK_SECONDS
+                log(f"[translate] {entry[0]} hit a limit ({str(exc)[:80]}) — local Qwen for the next hour")
+                notify("Dictate: cloud limit reached", "Translating with the local Qwen for an hour; your quota is left alone")
+                return self.translate(text, system, temperature)
             log(f"[translate] {entry[0]} via API key: {time.time() - started:.1f} s")
             return out
         if is_cloud(entry[1]):
             cli, model = cli_parts(entry[1])
             started = time.time()
-            out = cloud_translate(cli, model, text, system)
+            try:
+                out = cloud_translate(cli, model, text, system)
+            except Exception as exc:
+                if not LIMIT_WORDS.search(str(exc)) or not model_cached(fallback_entry()[1]):
+                    raise
+                _fallback["until"] = time.time() + FALLBACK_SECONDS
+                log(f"[translate] {entry[0]} hit a limit ({str(exc)[:80]}) — local Qwen for the next hour")
+                notify("Dictate: cloud limit reached", "Translating with the local Qwen for an hour; your quota is left alone")
+                return self.translate(text, system, temperature)
             log(f"[translate] {entry[0]} via {cli}: {time.time() - started:.1f} s")
             return out
         self.load()
@@ -793,9 +834,78 @@ def format_text(text):
     return out
 
 
+SHORTEN_CONFIG_PATH = os.path.expanduser("~/.config/dictate/shorten.json")
+SHORTEN_MODES = {"off": "Off", "filler": "Remove filler", "brief": "Key points only"}
+SHORTEN_MIN_WORDS = 40      # shorter phrases are left as they are
+SHORTEN_SYSTEM = {
+    "filler": ("You edit dictated speech. Rewrite the text more concisely: remove filler words, repetitions, "
+               "false starts, hedging and digressions. Keep every fact, request, number, name and decision, "
+               "keep the speaker's first person and tone, and write in the same language as the input. "
+               "Output only the rewritten text."),
+    "brief": ("You edit dictated speech. Condense the text to its essential points, at most a third of its length: "
+              "what is asked, decided or stated, with all numbers and names. Write in the same language as the "
+              "input, in the speaker's first person. Short paragraphs or a short list if there are several points. "
+              "Output only the condensed text."),
+}
+_shorten = {"mode": "off"}
+
+
+def load_shorten_setting():
+    _shorten["mode"] = load_setting(SHORTEN_CONFIG_PATH, "shorten", SHORTEN_MODES, "off")
+
+
+def shorten_text(text):
+    """Cut the water out of a long dictation with the chosen model (local, account or API key).
+    Any failure, or an answer that is not shorter, keeps the original."""
+    mode = _shorten["mode"]
+    if mode == "off" or len(text.split()) < SHORTEN_MIN_WORDS:
+        return text
+    try:
+        out = _translate_once(text, SHORTEN_SYSTEM[mode], 0.0)
+    except TranslateError as exc:
+        log(f"[shorten] failed ({exc}) — keeping the original")
+        return text
+    if len(out.split()) >= len(text.split()):
+        log("[shorten] the answer was not shorter — keeping the original")
+        return text
+    log(f"[shorten] {len(text.split())} → {len(out.split())} words")
+    return out
+
+
+_notify_state = {}
+
+
+def _native_notify(summary, body):
+    """Post as Dictate itself through UserNotifications (osascript showed them as Script Editor)."""
+    try:
+        import UserNotifications as UN
+    except ImportError:
+        return False
+    try:
+        center = UN.UNUserNotificationCenter.currentNotificationCenter()
+        if not _notify_state.get("asked"):
+            _notify_state["asked"] = True
+            center.requestAuthorizationWithOptions_completionHandler_(
+                UN.UNAuthorizationOptionAlert | UN.UNAuthorizationOptionSound, lambda ok, err: None)
+        content = UN.UNMutableNotificationContent.alloc().init()
+        content.setTitle_(summary)
+        content.setBody_(body)
+        request = UN.UNNotificationRequest.requestWithIdentifier_content_trigger_(
+            f"dictate-{time.monotonic()}", content, None)
+        center.addNotificationRequest_withCompletionHandler_(request, None)
+        return True
+    except Exception as exc:
+        log(f"[notification] {type(exc).__name__}: {exc}")
+        return False
+
+
 def notify(summary, body=""):
     """Pass notification strings as argv, never interpolate them into AppleScript."""
     summary, body = t(summary), t(body)
+    if _native_notify(summary, body):
+        return
+    log(f"[notification] {summary}: {body}")
+    return
     script = ("on run argv\n"
               "display notification (item 2 of argv) with title (item 1 of argv)\n"
               "end run")
@@ -809,6 +919,7 @@ def notify(summary, body=""):
 def translate_for_delivery(text, choice):
     """Translation and/or structuring of a recognised phrase. A failure pastes the original."""
     target = LANG_TARGET.get(choice)
+    text = shorten_text(text)
     structure = should_structure(text)
     if not target and not structure:
         return text
@@ -1252,7 +1363,7 @@ def transcribe_audio(audio):
 def sync_translator(choice):
     """Hold the translation model in memory only while a translation mode is selected."""
     try:
-        if choice in LANG_TARGET or structure_enabled():
+        if choice in LANG_TARGET or structure_enabled() or _shorten["mode"] != "off" or _extras["style"]:
             translator.load()
         else:
             translator.unload()
@@ -1310,6 +1421,161 @@ HALLUCINATIONS = {"thank you", "thank you.", "thanks for watching", "thanks for 
 SILENCE_RMS = 0.0035
 
 
+# ── text extras: dictionary, voice "send", style, stats, last text ──
+DICTIONARY_PATH = os.path.expanduser("~/.config/dictate/dictionary.json")
+EXTRAS_CONFIG_PATH = os.path.expanduser("~/.config/dictate/extras.json")
+STATS_PATH = os.path.expanduser("~/.config/dictate/stats.json")
+# said at the very end of a dictation: type the text, then press Return
+SEND_COMMAND = re.compile(r"[\s,]*\b(dictate it|диктуй это|отправь это|отправить)\s*[.!?]*\s*$", re.I)
+TYPING_WPM = 40          # an average typist, for "time saved"
+GOALS = [10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000]
+_extras = {"style": "", "lang_cycle": [], "send_command": True}
+
+
+def load_extras():
+    try:
+        with open(EXTRAS_CONFIG_PATH, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except Exception:
+        return
+    _extras["style"] = str(data.get("style", ""))[:60]
+    cycle = data.get("lang_cycle", [])
+    _extras["lang_cycle"] = [c for c in cycle if c in LANG_CHOICES][:3] if isinstance(cycle, list) else []
+    _extras["send_command"] = bool(data.get("send_command", True))
+
+
+def save_extra(key, value):
+    _extras[key] = value
+    try:
+        save_setting(EXTRAS_CONFIG_PATH, key, value)
+    except OSError as exc:
+        log(f"[extras] saving: {exc}")
+
+
+def load_dictionary():
+    """{"what Whisper writes": "what you want"}; matched as whole words, any case."""
+    try:
+        with open(DICTIONARY_PATH, encoding="utf-8") as stream:
+            data = json.load(stream)
+        return {str(k): str(v) for k, v in data.items() if str(k).strip()} if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_dictionary(entries):
+    os.makedirs(os.path.dirname(DICTIONARY_PATH), exist_ok=True)
+    with open(DICTIONARY_PATH, "w", encoding="utf-8") as stream:
+        json.dump(entries, stream, ensure_ascii=False, indent=1)
+
+
+def apply_dictionary(text, entries=None):
+    entries = load_dictionary() if entries is None else entries
+    for wrong in sorted(entries, key=len, reverse=True):
+        text = re.sub(r"(?<!\w)" + re.escape(wrong) + r"(?!\w)", lambda m, r=entries[wrong]: r, text, flags=re.I)
+    return text
+
+
+def split_send_command(text):
+    """'… dictate it!' at the end → (text without it, True)."""
+    if not _extras["send_command"]:
+        return text, False
+    match = SEND_COMMAND.search(text)
+    if not match or match.start() == 0:
+        return text, False
+    return text[:match.start()].rstrip(), True
+
+
+def restyle_text(text, style=None):
+    """Rewrite in a style given in a few words, in any language ('formal polite', 'как другу', 'funny')."""
+    style = (_extras["style"] if style is None else style).strip()
+    if not style or not text.strip():
+        return text
+    system = (f"Rewrite the user's message in this style: \"{style}\". Keep its meaning, facts, names and numbers. "
+              "Write in the language of the message unless the style names another language. "
+              "Output only the rewritten message.")
+    try:
+        return _translate_once(text, system, 0.3)
+    except TranslateError as exc:
+        log(f"[style] failed ({exc}) — keeping the text")
+        return text
+
+
+class Stats:
+    """Words dictated, per day, kept on this Mac only."""
+
+    def __init__(self, path=STATS_PATH):
+        self.path = path
+        self.lock = threading.Lock()
+        try:
+            with open(path, encoding="utf-8") as stream:
+                self.data = json.load(stream)
+        except Exception:
+            self.data = {}
+        self.data.setdefault("words", 0)
+        self.data.setdefault("phrases", 0)
+        self.data.setdefault("seconds", 0.0)
+        self.data.setdefault("days", {})
+
+    def add(self, text, seconds):
+        words = len(text.split())
+        if not words:
+            return
+        with self.lock:
+            day = time.strftime("%Y-%m-%d")
+            self.data["words"] += words
+            self.data["phrases"] += 1
+            self.data["seconds"] += float(seconds)
+            self.data["days"][day] = self.data["days"].get(day, 0) + words
+            try:
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                with open(self.path + ".tmp", "w", encoding="utf-8") as stream:
+                    json.dump(self.data, stream)
+                os.replace(self.path + ".tmp", self.path)
+            except OSError as exc:
+                log(f"[stats] saving: {exc}")
+
+    def summary(self):
+        with self.lock:
+            d = dict(self.data)
+            days = dict(d["days"])
+        words = d["words"]
+        today = days.get(time.strftime("%Y-%m-%d"), 0)
+        week = sum(days.get(time.strftime("%Y-%m-%d", time.localtime(time.time() - i * 86400)), 0) for i in range(7))
+        saved = max(0.0, words / TYPING_WPM * 60 - d["seconds"])
+        streak = 0
+        while days.get(time.strftime("%Y-%m-%d", time.localtime(time.time() - streak * 86400)), 0):
+            streak += 1
+        goal = next((g for g in GOALS if words < g), GOALS[-1])
+        previous = max([0] + [g for g in GOALS if g <= words])
+        return {"words": words, "today": today, "week": week, "phrases": d["phrases"], "saved": saved,
+                "streak": streak, "goal": goal, "previous": previous,
+                "trophies": [g for g in GOALS if words >= g],
+                "last7": [days.get(time.strftime("%Y-%m-%d", time.localtime(time.time() - i * 86400)), 0)
+                          for i in range(6, -1, -1)]}
+
+
+stats = Stats()
+
+
+def press_return():
+    """Send the message: a plain Return to the pinned app (in the background) or the active one."""
+    import Quartz
+
+    pid = None
+    target = pinned.app() if pinned.bundle else None
+    if target is not None and accepts_background_typing(target):
+        pid = target.processIdentifier()
+    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(source, KEYCODE_RETURN, down)
+        Quartz.CGEventSetFlags(event, 0)
+        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGEventSourceUserData, OWN_EVENT)
+        if pid is None:
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        else:
+            Quartz.CGEventPostToPid(pid, event)
+
+
 def process_audio(audio, choice="off", modifiers_released=None, cancelled=None, prefix="", collect=None):
     """A Linux-testable recording -> recognition -> translation -> delivery pipeline."""
     if len(audio) < int(MIN_RECORD_SECONDS * SAMPLE_RATE):
@@ -1333,9 +1599,13 @@ def process_audio(audio, choice="off", modifiers_released=None, cancelled=None, 
         return False
     if cancelled and cancelled():
         return False
+    text = apply_dictionary(text)
+    text, send = split_send_command(text)
     started = time.time()
     text = translate_for_delivery(text, choice)
+    text = restyle_text(text)
     translated = time.time() - started
+    stats.add(text, len(audio) / SAMPLE_RATE)
     if collect is not None:   # held back to be typed in one go later
         collect.append(text)
         log(f"[timing] audio {len(audio) / SAMPLE_RATE:.1f} s · recognition {recognised:.1f} s · held back")
@@ -1343,6 +1613,10 @@ def process_audio(audio, choice="off", modifiers_released=None, cancelled=None, 
     started = time.time()
     delivered = deliver(prefix + text, modifiers_released, cancelled)
     history.add(text, pinned.name or tracker.name)
+    if send and delivered:
+        time.sleep(0.15)
+        press_return()
+        log("[deliver] sent with Return (voice command)")
     log(f"[timing] audio {len(audio) / SAMPLE_RATE:.1f} s · recognition {recognised:.1f} s · "
         f"translation {translated:.1f} s · paste {time.time() - started:.1f} s")
     return delivered
@@ -1504,6 +1778,7 @@ class ModifierListener:
         self.on_press = on_press
         self.on_release = on_release
         self.on_other_key = on_other_key
+        self.on_repeat = None
         self.swallow = None   # name -> bool: mouse buttons bound to a hotkey are not passed on
         self.down = set()
         self.trusted = False
@@ -1576,6 +1851,12 @@ class ModifierListener:
                             Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode),
                             Quartz.CGEventGetFlags(event), masks)
                     elif event_type == Quartz.kCGEventKeyDown:
+                        keycode = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
+                        flags = Quartz.CGEventGetFlags(event)
+                        both = Quartz.kCGEventFlagMaskControl | Quartz.kCGEventFlagMaskAlternate
+                        if keycode == 9 and flags & both == both and self.on_repeat is not None:
+                            threading.Thread(target=self.on_repeat, daemon=True).start()
+                            return None     # Ctrl+Option+V: paste the last text again
                         self.handle_key_down()
                     elif event_type in (Quartz.kCGEventOtherMouseDown, Quartz.kCGEventOtherMouseUp):
                         button = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGMouseEventButtonNumber)
@@ -1645,7 +1926,27 @@ def _pill_classes():
                     handler(event)
 
             def mouseDown_(self, event):
-                handler = getattr(self, "on_left_click", None)
+                self._drag_start = AppKit.NSEvent.mouseLocation()
+                self._origin = self.window().frame().origin
+                self._dragged = False
+
+            def mouseDragged_(self, event):
+                start = getattr(self, "_drag_start", None)
+                if start is None:
+                    return
+                now = AppKit.NSEvent.mouseLocation()
+                dx, dy = now.x - start.x, now.y - start.y
+                if not self._dragged and abs(dx) + abs(dy) < 3:
+                    return
+                self._dragged = True
+                self.window().setFrameOrigin_((self._origin.x + dx, self._origin.y + dy))
+
+            def mouseUp_(self, event):
+                if getattr(self, "_dragged", False):
+                    self._dragged = False
+                    handler = getattr(self, "on_moved", None)
+                else:
+                    handler = getattr(self, "on_left_click", None)
                 if handler is not None:
                     handler(event)
 
@@ -1685,6 +1986,66 @@ class StatusPill:
         self._menu_target = None
         self._hold = None          # timer of a right-button hold that turns into extended recording
         self._held = False
+        self.shape = load_setting(PILL_CONFIG_PATH, "shape", PILL_SHAPES, "capsule")
+        try:
+            with open(PILL_CONFIG_PATH, encoding="utf-8") as stream:
+                spot = json.load(stream).get("position")
+            self.position = (float(spot[0]), float(spot[1])) if spot else None   # centre x, bottom y
+        except Exception:
+            self.position = None
+
+    def size(self):
+        return PILL_SHAPES[self.shape][1:3]
+
+    def radius(self, height):
+        r = PILL_SHAPES[self.shape][3]
+        return height / 2.0 if r is None or self.state == "extended" else r
+
+    def _home(self, width, height):
+        import AppKit
+
+        screen = AppKit.NSScreen.mainScreen().frame()
+        if self.position is not None:
+            cx, y = self.position
+            visible = any(AppKit.NSPointInRect((cx, y + 1), sc.frame()) for sc in AppKit.NSScreen.screens())
+            if visible:
+                return AppKit.NSMakeRect(cx - width / 2, y, width, height)
+        return AppKit.NSMakeRect(screen.origin.x + (screen.size.width - width) / 2,
+                                 screen.origin.y + PILL_MARGIN, width, height)
+
+    def _moved(self, event):
+        frame = self._panel.frame()
+        self.position = (frame.origin.x + frame.size.width / 2, frame.origin.y)
+        try:
+            save_setting(PILL_CONFIG_PATH, "position", list(self.position))
+        except OSError as exc:
+            log(f"[pill] saving: {exc}")
+
+    def set_shape(self, shape):
+        from PyObjCTools import AppHelper
+
+        self.shape = shape
+        try:
+            save_setting(PILL_CONFIG_PATH, "shape", shape)
+        except OSError as exc:
+            log(f"[pill] saving: {exc}")
+        if self.state != "extended":
+            AppHelper.callAfter(lambda: self._resize(*self.size()))
+
+    def center(self):
+        """Back to the bottom centre of the main screen."""
+        from PyObjCTools import AppHelper
+
+        self.position = None
+        try:
+            save_setting(PILL_CONFIG_PATH, "position", None)
+        except OSError as exc:
+            log(f"[pill] saving: {exc}")
+
+        def move():
+            frame = self._panel.frame()
+            self._panel.animator().setFrame_display_(self._home(frame.size.width, frame.size.height), True)
+        AppHelper.callAfter(move)
 
     def _right_down(self, event):
         """A right click opens the window."""
@@ -1724,9 +2085,8 @@ class StatusPill:
         import AppKit
         import Quartz
 
-        screen = AppKit.NSScreen.mainScreen().frame()
-        rect = AppKit.NSMakeRect(screen.origin.x + (screen.size.width - PILL_W) / 2,
-                                 screen.origin.y + PILL_MARGIN, PILL_W, PILL_H)
+        width, height = self.size()
+        rect = self._home(width, height)
         panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel,
             AppKit.NSBackingStoreBuffered, False)
@@ -1738,10 +2098,10 @@ class StatusPill:
                                      | AppKit.NSWindowCollectionBehaviorStationary
                                      | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)
         panel.setHasShadow_(False)   # a shadow around a clear window draws stray lines beside the capsule
-        frame = AppKit.NSMakeRect(0, 0, PILL_W, PILL_H)
+        frame = AppKit.NSMakeRect(0, 0, width, height)
         gfx = _pill_classes()["view"].alloc().initWithFrame_(frame)
         gfx.setWantsLayer_(True)
-        gfx.layer().setCornerRadius_(PILL_H / 2.0)   # the maximum radius: half the height
+        gfx.layer().setCornerRadius_(self.radius(height))
         gfx.layer().setMasksToBounds_(True)
         gfx.layer().setBackgroundColor_(Quartz.CGColorCreateGenericRGB(0.11, 0.11, 0.12, 0.92))
         gfx.layer().setBorderWidth_(0.5)
@@ -1750,6 +2110,7 @@ class StatusPill:
         gfx.on_right_down = self._right_down
         gfx.on_right_up = self._right_up
         gfx.on_left_click = self._left_click
+        gfx.on_moved = self._moved
         gfx.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
         panel.setContentView_(gfx)
         panel.setAlphaValue_(PILL_ALPHA["idle"])
@@ -1766,7 +2127,7 @@ class StatusPill:
             self.history = [0.0] * bars
             self.heights = [0.0] * bars
             if (state == "extended") != (previous == "extended"):
-                self._resize(EXT_W if state == "extended" else PILL_W, EXT_H if state == "extended" else PILL_H)
+                self._resize(*((EXT_W, EXT_H) if state == "extended" else self.size()))
             self.peak = 0.0
             AppKit.NSAnimationContext.beginGrouping()
             AppKit.NSAnimationContext.currentContext().setDuration_(0.25)
@@ -1782,13 +2143,30 @@ class StatusPill:
         import AppKit
 
         frame = self._panel.frame()
-        cx = frame.origin.x + frame.size.width / 2
-        target = AppKit.NSMakeRect(cx - width / 2, frame.origin.y, width, height)
-        AppKit.NSAnimationContext.beginGrouping()
-        AppKit.NSAnimationContext.currentContext().setDuration_(0.3)
-        self._panel.animator().setFrame_display_(target, True)
-        AppKit.NSAnimationContext.endGrouping()
-        self._gfx.layer().setCornerRadius_(height / 2.0)
+        cx, cy = frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2
+        w0, h0 = frame.size.width, frame.size.height
+        r0 = self._gfx.layer().cornerRadius()
+        r1 = self.radius(height)
+        if getattr(self, "_morph", None) is not None:
+            self._morph.invalidate()
+        started = time.monotonic()
+        duration = 0.45
+
+        def step(timer):
+            x = min(1.0, (time.monotonic() - started) / duration)
+            e = (1 - (1 + 9 * x) * math.exp(-9 * x)) / (1 - 10 * math.exp(-9))   # settle, no bounce
+            w, h = w0 + (width - w0) * e, h0 + (height - h0) * e
+            self._panel.setFrame_display_(AppKit.NSMakeRect(cx - w / 2, cy - h / 2, w, h), True)
+            from Quartz import CATransaction
+            CATransaction.begin()
+            CATransaction.setDisableActions_(True)
+            self._gfx.layer().setCornerRadius_(r0 + (r1 - r0) * e)
+            CATransaction.commit()
+            if x >= 1.0:
+                timer.invalidate()
+                self._morph = None
+
+        self._morph = AppKit.NSTimer.scheduledTimerWithTimeInterval_repeats_block_(1 / 120, True, step)
 
     def _tick(self):
         self.phase += 1
@@ -1842,9 +2220,10 @@ class StatusPill:
                 wave = 0.15 * (0.5 + 0.5 * math.sin(self.phase * 0.25 + i * 0.7))
                 bar(ext_left + i * EXT_STEP, 3.2, 4.0 + (height - 12.0) * max(level, wave), _rgba(255, 69, 58, 0.95))
         elif self.state == "recording":
+            top = min(self.MAX_BAR, height - 6.0)
             for i, h in enumerate(self.heights):      # live level, system red
                 bar(left + i * step, PILL_BAR_W,
-                    self.MIN_BAR + (self.MAX_BAR - self.MIN_BAR) * min(1.0, h), _rgba(255, 69, 58, 0.95))
+                    self.MIN_BAR + (top - self.MIN_BAR) * min(1.0, h), _rgba(255, 69, 58, 0.95))
         elif self.state == "working":
             for i in range(PILL_BARS):                 # a calm wave travelling along the capsule
                 wave = 0.5 + 0.5 * math.sin(self.phase * 0.2 - i * 0.9)
@@ -2094,6 +2473,10 @@ class DictationController:
         self.choice = load_lang_choice() or "off"
         load_model_choices()
         load_structure_setting()
+        load_shorten_setting()
+        load_extras()
+        self._ctrl_taps = []      # double Ctrl alone: next language of the quick cycle
+        self._ctrl_clean = False
         self.whisper_choice = _models["whisper"]
         self.translate_choice = _models["translate"]
         load_custom_hotkey()
@@ -2147,19 +2530,58 @@ class DictationController:
         threading.Thread(target=self.stop_extended if self.extended else self.start_extended, daemon=True).start()
         return True
 
+    def _ctrl_event(self, name, down):
+        """Double tap of Ctrl on its own switches to the next of up to three chosen languages."""
+        if not _extras["lang_cycle"] or name not in ("ctrl_l", "ctrl_r"):
+            self._ctrl_clean = False
+            return
+        if down:
+            self._ctrl_clean = True
+            return
+        if not self._ctrl_clean:
+            return
+        now = time.monotonic()
+        self._ctrl_taps = [t0 for t0 in self._ctrl_taps if now - t0 < DOUBLE_PRESS_SECONDS] + [now]
+        if len(self._ctrl_taps) >= 2:
+            self._ctrl_taps = []
+            self.cycle_language()
+
+    def cycle_language(self):
+        cycle = _extras["lang_cycle"]
+        if not cycle:
+            return
+        index = cycle.index(self.choice) + 1 if self.choice in cycle else 0
+        choice = cycle[index % len(cycle)]
+        self.choose_language(choice)
+        notify("Dictate", t(LANG_TITLES[choice]))
+        self._pill("idle")
+
+    def repeat_last(self, style=None):
+        """Type the last dictated text again (optionally rewritten in a style)."""
+        entries = history.search("")
+        if not entries:
+            return
+        text = entries[0]["text"]
+        if style:
+            text = restyle_text(text, style)
+        deliver(text)
+
     # one key listener feeds both hotkeys
     def key_press(self, key):
+        self._ctrl_event(getattr(key, "name", None), True)
         self.hotkey.on_press(key)
         if self.hotkey.capture is None:
             self.ext_hotkey.on_press(key)
 
     def key_release(self, key):
+        self._ctrl_event(getattr(key, "name", None), False)
         capturing = self.hotkey.capture is not None
         self.hotkey.on_release(key)
         if not capturing:
             self.ext_hotkey.on_release(key)
 
     def key_other(self):
+        self._ctrl_clean = False
         if not self.extended:
             self.hotkey.on_other_key()
 
@@ -2245,7 +2667,10 @@ class DictationController:
                     if held:
                         text = " ".join(held)
                         prefix = " " if self.stream_count else ""
-                        deliver(prefix + text, released, lambda: self.closed)
+                        text, send = split_send_command(text)
+                        if deliver(prefix + text, released, lambda: self.closed) and send:
+                            time.sleep(0.15)
+                            press_return()
                         history.add(text, pinned.name or tracker.name)
                         log(f"[REC] typed {len(held)} held-back pieces at once")
                     break
@@ -2451,6 +2876,15 @@ class DictationController:
             notify("Dictate: copied", "The text is on the clipboard")
         except (OSError, subprocess.SubprocessError) as exc:
             log(f"[history] copy: {type(exc).__name__}")
+
+    def set_shorten(self, mode):
+        try:
+            save_setting(SHORTEN_CONFIG_PATH, "shorten", mode)
+        except OSError as exc:
+            log(f"[shorten] saving: {exc}")
+        _shorten["mode"] = mode
+        log(f"[shorten] {mode}")
+        threading.Thread(target=sync_translator, args=(self.choice,), daemon=True).start()
 
     def set_structure(self, enabled):
         try:
@@ -2709,6 +3143,7 @@ def main():
                      daemon=True).start()
     listener = ModifierListener(controller.key_press, controller.key_release, controller.key_other)
     listener.swallow = controller.is_bound_button
+    listener.on_repeat = controller.repeat_last
     try:
         if not listener.start():
             log("[hotkey] Input Monitoring permission needed (and Accessibility for paste)")
